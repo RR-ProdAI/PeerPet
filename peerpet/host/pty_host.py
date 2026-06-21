@@ -46,12 +46,16 @@ import time
 import tty
 
 from peerpet.config import Config
-from peerpet.host import region, renderer
+from peerpet.host import region, renderer, sixel, termcaps
 from peerpet.interaction.commands import make_host_handler
 from peerpet.interaction.ipc import IpcServer
 from peerpet.memory.base import current_memory_key, get_memory
-from peerpet.pet import behavior
+from peerpet.pet import behavior, pixel_sprites
 from peerpet.pet.animation import Animator
+
+# Integer zoom for the pixel pet (logical sprite pixels -> screen pixels).
+# Mirrors `demo.PIXEL_SCALE` so `peerpet run` looks like `peerpet demo`.
+PIXEL_SCALE = 4
 
 # Sequences that move into / wipe the whole screen (incl. the pet strip).
 _CLEAR_SEQUENCES = (b"\x1b[2J", b"\x1b[3J", b"\x1bc")
@@ -81,6 +85,14 @@ def _terminal_size(fd: int) -> tuple[int, int]:
 
 def _set_pty_size(fd: int, rows: int, cols: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def _pixel_grid(state, animator: Animator) -> list[str]:
+    """One full pixel grid for this tick: sprite + a spacer + the stat bars.
+    Identical composition to `demo._pixel_frame` so both renderers match."""
+    sprite = animator.current_sprite(state.mood)
+    spacer = "." * pixel_sprites.WIDTH
+    return sprite + [spacer] + pixel_sprites.hud(state.happiness, state.hunger)
 
 
 def run(config: Config | None = None) -> int:
@@ -126,18 +138,42 @@ def run(config: Config | None = None) -> int:
 
     rows, cols = _terminal_size(stdin_fd)
 
+    # UI only: on a sixel terminal, render the same pixel-art pet as
+    # `peerpet demo` instead of the text mascot. This swaps the sprite library
+    # and grows the reserved strip to fit the image; the relay loop below is
+    # untouched. The text mascot stays the fallback for non-sixel terminals.
+    sixel_mode = termcaps.supports_sixel()
+    pet_cols = 0
+    if sixel_mode:
+        cell_w, cell_h = termcaps.cell_pixel_size()
+        sample = _pixel_grid(state, Animator(library=pixel_sprites))
+        needed_rows = -(-(len(sample) * PIXEL_SCALE) // cell_h)  # ceil
+        if 1 <= needed_rows < rows:
+            animator = Animator(library=pixel_sprites)
+            pet_rows = needed_rows
+            pet_cols = -(-(pixel_sprites.WIDTH * PIXEL_SCALE) // cell_w)  # ceil
+        else:
+            sixel_mode = False  # image doesn't fit — keep the text mascot
+
     # Where the strip lives. "bottom" (default) keeps the scroll region's top
     # margin at row 1, which on some terminals preserves native scrollback; "top"
     # places the pet top-right but needs re-anchoring after a screen clear.
     position = config.pet_position if config.pet_position in ("top", "bottom") else "bottom"
+    if sixel_mode:
+        # A sixel image drawn at the bottom row makes the terminal scroll on
+        # every repaint (there's no room below it). Pin the pixel pet to the top,
+        # where the image never pushes the screen.
+        position = "top"
     if position == "bottom":
         pet_row = rows
+        pet_top_row = rows - pet_rows + 1
         shell_top_row = 1
 
         def reserve() -> str:
             return region.reserve_bottom(rows, pet_rows)
     else:
         pet_row = 1
+        pet_top_row = 1
         shell_top_row = pet_rows + 1
 
         def reserve() -> str:
@@ -147,6 +183,21 @@ def run(config: Config | None = None) -> int:
         os.write(stdout_fd, seq.encode())
 
     def draw_pet() -> None:
+        if sixel_mode:
+            # Right-align the pixel image in the reserved strip, wrapped in
+            # save/restore so the shell's cursor is untouched. Clear the strip
+            # rows first: transparent sixel pixels don't overwrite, so stale
+            # pixels (a moved heart/ball) would otherwise linger.
+            grid = _pixel_grid(state, animator)
+            image = sixel.encode(grid, pixel_sprites.PALETTE, PIXEL_SCALE)
+            start_col = max(1, cols - pet_cols + 1)
+            parts = [region.save_cursor()]
+            for r in range(pet_rows):
+                parts.append(region.move_cursor(pet_top_row + r, 1) + region.clear_line())
+            parts.append(region.move_cursor(pet_top_row, start_col) + image)
+            parts.append(region.restore_cursor())
+            out("".join(parts))
+            return
         sprite = animator.current_sprite(state.mood)
         buf = io.StringIO()
         renderer.draw(state, sprite, pet_row, cols, out=buf)
@@ -188,8 +239,9 @@ def run(config: Config | None = None) -> int:
         for sig in _EXIT_SIGNALS:
             signal.signal(sig, _raise_terminated)
         _set_pty_size(master_fd, rows - pet_rows, cols)
-        # TODO(#19): shift existing screen content out of the strip so it's carved
-        # cleanly on startup; today the pet overlaps prior content until a clear.
+        # Start on a clean screen so the pet isn't drawn over prior content
+        # (scrollback is preserved — clear_screen wipes only the visible screen).
+        out(region.clear_screen())
         out(reserve())
         out(region.move_cursor(shell_top_row, 1))  # anchor shell in its area
         draw_pet()
