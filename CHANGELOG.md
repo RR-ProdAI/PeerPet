@@ -23,7 +23,8 @@ release, rename `[Unreleased]` to the new version with the date and start a fres
   modules: `pet/pixel_sprites.py` (art + palette + HUD), `host/sixel.py`
   (stdlib sixel encoder), `host/termcaps.py` (runtime sixel/cell-size
   detection). The `run` host reserves a strip sized to the pixel image and draws
-  the same grid as the demo; terminals without sixel keep the Unicode mascot;
+  the same grid as the demo, with a title + live-stats panel filling the space
+  beside the pet; terminals without sixel keep the Unicode mascot;
   non-TTY output keeps the static frame. `Animator` now accepts a pluggable
   sprite library.
 - Dev preview tool `tools/preview_frames.py`: renders every animation frame to

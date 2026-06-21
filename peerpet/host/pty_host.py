@@ -194,6 +194,12 @@ def run(config: Config | None = None) -> int:
             parts = [region.save_cursor()]
             for r in range(pet_rows):
                 parts.append(region.move_cursor(pet_top_row + r, 1) + region.clear_line())
+            # Title + live stats on the left, vertically centered in the strip,
+            # so the reserved rows beside the pet aren't blank.
+            info = renderer.info_panel(state)
+            info_top = pet_top_row + max(0, (pet_rows - len(info)) // 2)
+            for i, line in enumerate(info):
+                parts.append(region.move_cursor(info_top + i, 2) + line)
             parts.append(region.move_cursor(pet_top_row, start_col) + image)
             parts.append(region.restore_cursor())
             out("".join(parts))
