@@ -48,6 +48,19 @@ def compose_lines(state: PetState, sprite: str) -> list[str]:
     return sprite.split("\n") + [_status(state)]
 
 
+def info_panel(state: PetState) -> list[str]:
+    """A small title + live-stats block to fill the host strip beside the pixel
+    pet (otherwise that reserved space sits empty). Plain text, no escapes — the
+    caller positions each line; the pet image carries the color."""
+    title = "PeerPet"
+    return [
+        title,
+        "─" * len(title),
+        f"{state.name} · {state.mood.value}",
+        f"hunger {int(state.hunger)} · happiness {int(state.happiness)}",
+    ]
+
+
 def display_width(text: str) -> int:
     """Terminal column width of `text`, counting East-Asian wide/full chars as 2.
 

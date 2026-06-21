@@ -49,6 +49,16 @@ def clear_line() -> str:
     return f"{CSI}2K"
 
 
+def clear_screen() -> str:
+    """Clear the whole visible screen and home the cursor (ED 2 + CUP home).
+
+    Used on host startup so the pet begins on a clean screen instead of drawing
+    over whatever was already there. Leaves native scrollback intact (that would
+    be ED 3); only the visible screen is wiped.
+    """
+    return f"{CSI}2J{CSI}H"
+
+
 def cursor_up(n: int = 1) -> str:
     """Move the cursor up `n` rows (CUU). No-op string for n <= 0."""
     return f"{CSI}{n}A" if n > 0 else ""
